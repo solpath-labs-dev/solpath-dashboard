@@ -4533,6 +4533,17 @@ button.sp-stu-remark__item--open:hover {
   border-color: #fecaca;
 }
 
+#solpath-plan-root .sp-plan-todoReg__panel--common {
+  border-color: rgba(59, 130, 246, 0.4);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, #eff6ff 100%);
+}
+
+#solpath-plan-root .sp-plan-todoReg__panelBadge--common {
+  color: #1d4ed8;
+  background: #dbeafe;
+  border-color: #bfdbfe;
+}
+
 #solpath-plan-root .sp-plan-fixed__nameRow {
   margin: 0.25rem 0 0.35rem;
 }

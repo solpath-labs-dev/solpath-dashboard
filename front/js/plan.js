@@ -661,7 +661,7 @@ function injectPlanGateFallbackCss_() {
 const PLAN_SESSION_ADMIN_KEY = 'sp_plan_admin_mode';
 
 /**
- * 어드민: 제작용 바 · 할 일 등록(빠른·고정·개별·POST 미리보기) 표시.
+ * 어드민: 제작용 바 · 할 일 등록(빠른·고정·공통·개별·POST 미리보기) 표시.
  * @param {HTMLElement} root `#solpath-plan-root`
  */
 function plannerApplyAdminVisibility_(root) {
@@ -6002,18 +6002,18 @@ function plannerWireCommonRegModalOnce_(root) {
 
 /**
  * @param {HTMLElement} root
+ * @param {{ titleEl: Element|null, startEl: Element|null, endEl: Element|null, errEl: Element|null, onSuccess?: function(): void }} fields
  * @returns {Promise<void>}
  */
-async function plannerSubmitCommonReg_(root) {
+async function plannerSubmitCommonRegFields_(root, fields) {
   if (!root.__spPlanAdminMode || plannerIsPlanDemoRoot_(root)) return;
   const st = root.__spPlanState;
   const ctx = root.__spPlannerBootstrapCtx;
-  const modal = root.querySelector('#sp-plan-common-reg-modal');
-  if (!st || !modal) return;
-  const errEl = modal.querySelector('#sp-plan-common-reg-err');
-  const titleEl = modal.querySelector('#sp-plan-common-reg-title-input');
-  const startEl = modal.querySelector('#sp-plan-common-reg-start');
-  const endEl = modal.querySelector('#sp-plan-common-reg-end');
+  if (!st || !fields) return;
+  const errEl = fields.errEl;
+  const titleEl = fields.titleEl;
+  const startEl = fields.startEl;
+  const endEl = fields.endEl;
   const title = titleEl && 'value' in titleEl ? String(/** @type {HTMLInputElement} */ (titleEl).value).trim() : '';
   const start = startEl && 'value' in startEl ? String(/** @type {HTMLInputElement} */ (startEl).value).trim() : '';
   let end = endEl && 'value' in endEl ? String(/** @type {HTMLInputElement} */ (endEl).value).trim() : '';
@@ -6058,10 +6058,54 @@ async function plannerSubmitCommonReg_(root) {
     const d = res.data && typeof res.data === 'object' ? /** @type {{ event?: object }} */ (res.data) : {};
     if (d.event) plannerUpsertLocalCommonEvent_(root, d.event);
     plannerRefreshAfterCommonEventChange_(root);
-    plannerCloseCommonRegModal_(root);
+    if (typeof fields.onSuccess === 'function') fields.onSuccess();
   } finally {
     root.__spPlanCommonEventInFlight = false;
   }
+}
+
+/**
+ * @param {HTMLElement} root
+ * @returns {Promise<void>}
+ */
+async function plannerSubmitCommonReg_(root) {
+  const modal = root.querySelector('#sp-plan-common-reg-modal');
+  if (!modal) return;
+  await plannerSubmitCommonRegFields_(root, {
+    titleEl: modal.querySelector('#sp-plan-common-reg-title-input'),
+    startEl: modal.querySelector('#sp-plan-common-reg-start'),
+    endEl: modal.querySelector('#sp-plan-common-reg-end'),
+    errEl: modal.querySelector('#sp-plan-common-reg-err'),
+    onSuccess: function () {
+      plannerCloseCommonRegModal_(root);
+    }
+  });
+}
+
+/**
+ * @param {HTMLElement} root
+ * @returns {Promise<void>}
+ */
+async function plannerSubmitCommonRegPanel_(root) {
+  const panel = root.querySelector('#sp-plan-common-reg');
+  if (!panel) return;
+  await plannerSubmitCommonRegFields_(root, {
+    titleEl: panel.querySelector('#sp-common-title'),
+    startEl: panel.querySelector('#sp-common-start-date'),
+    endEl: panel.querySelector('#sp-common-end-date'),
+    errEl: panel.querySelector('#sp-plan-common-err'),
+    onSuccess: function () {
+      const nextPanel = root.querySelector('#sp-plan-common-reg');
+      if (!nextPanel) return;
+      const nextTitle = nextPanel.querySelector('#sp-common-title');
+      if (nextTitle && 'value' in nextTitle) /** @type {HTMLInputElement} */ (nextTitle).value = '';
+      const errEl = nextPanel.querySelector('#sp-plan-common-err');
+      if (errEl) {
+        errEl.textContent = '등록했습니다.';
+        errEl.removeAttribute('hidden');
+      }
+    }
+  });
 }
 
 /**
@@ -10560,6 +10604,29 @@ function renderCalendar_(root, boot) {
     '<div class="sp-plan-fixed__applyRow">' +
     '<button type="button" class="btn btn--primary" id="sp-fixed-apply">이 달에 반영</button>' +
     '</div></div>' +
+    '<div class="sp-plan-todoReg__panel sp-plan-todoReg__panel--common" id="sp-plan-common-reg" aria-label="공통 일정">' +
+    '<div class="sp-plan-todoReg__panelHead">' +
+    '<span class="sp-plan-todoReg__panelBadge sp-plan-todoReg__panelBadge--common" aria-hidden="true">공통</span>' +
+    '<div class="sp-plan-todoReg__panelHeadText">' +
+    '<h3 class="sp-plan-todoReg__panelTitle">공통 일정</h3>' +
+    '<p class="sp-plan-todoReg__panelSub">학사일정처럼 활성화된 플래너 전체에 표시됩니다.</p>' +
+    '</div></div>' +
+    '<p class="sp-plan-quick__err" id="sp-plan-common-err" hidden></p>' +
+    '<div class="sp-plan-fixed__nameRow">' +
+    '<label class="sp-plan-fixed__nameLbl"><span class="sp-plan-quick__lbl">일정 이름</span>' +
+    '<input type="text" id="sp-common-title" class="sp-plan-manual__input" maxlength="200" placeholder="예: 중간고사" autocomplete="off"/></label>' +
+    '</div>' +
+    '<div class="sp-plan-manual__grid sp-plan-manual__grid--quick">' +
+    '<label class="sp-plan-manual__lbl">시작일<input type="date" id="sp-common-start-date" class="sp-plan-manual__input" value="' +
+    esc(defManDue) +
+    '"/></label>' +
+    '<label class="sp-plan-manual__lbl">종료일<input type="date" id="sp-common-end-date" class="sp-plan-manual__input" value="' +
+    esc(defManDue) +
+    '"/></label>' +
+    '</div>' +
+    '<div class="sp-plan-fixed__applyRow">' +
+    '<button type="button" class="btn btn--primary" id="sp-common-apply">등록</button>' +
+    '</div></div>' +
     '<div class="sp-plan-quick__postPreview sp-plan-todoReg__postPreview">' +
     '<div class="sp-plan-quick__postActions">' +
     '<button type="button" class="btn btn--primary" id="sp-plan-todos-apply">일정 저장하기</button>' +
@@ -10841,6 +10908,11 @@ function renderCalendar_(root, boot) {
           }
           openDayModal_(st.selectedDate);
         }
+        return;
+      }
+      const commonApply = t.id === 'sp-common-apply' ? t : t.closest ? t.closest('#sp-common-apply') : null;
+      if (commonApply) {
+        void plannerSubmitCommonRegPanel_(root);
         return;
       }
       const modeDirect =
