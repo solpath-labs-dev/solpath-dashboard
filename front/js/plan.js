@@ -770,7 +770,8 @@ function plannerSetMonthFetchLoading_(root, on, statusText) {
   const reg = root.querySelector('#sp-plan-quick-reg');
   const calReg = root.querySelector('#sp-plan-cal-reg-modal');
   const eventReg = root.querySelector('#sp-plan-event-reg-modal');
-  [reg, calReg, eventReg].forEach(function (node) {
+  const commonReg = root.querySelector('#sp-plan-common-reg-modal');
+  [reg, calReg, eventReg, commonReg].forEach(function (node) {
     if (!(node instanceof HTMLElement)) return;
     if (on) node.setAttribute('inert', '');
     else if (!root.classList.contains('is-plan-save-locked')) node.removeAttribute('inert');
@@ -1911,6 +1912,28 @@ async function plannerGasCall_(payload) {
     }
     return plannerGasPostAction_(url, body, { maxRetry: PLANNER_GAS_APPLY_MAX_RETRY });
   }
+  if (action === 'plannerCommonEventSave') {
+    return plannerGasPostAction_(url, {
+      action: action,
+      phoneSegments: plannerPhoneSegmentsFromPayload_(payload),
+      name: String(payload.name != null ? payload.name : ''),
+      memberCode: plannerLinkKeyFromPayload_(payload),
+      link_key: plannerLinkKeyFromPayload_(payload),
+      title: String(payload.title != null ? payload.title : ''),
+      start_date: String(payload.start_date != null ? payload.start_date : ''),
+      end_date: String(payload.end_date != null ? payload.end_date : '')
+    });
+  }
+  if (action === 'plannerCommonEventDelete') {
+    return plannerGasPostAction_(url, {
+      action: action,
+      phoneSegments: plannerPhoneSegmentsFromPayload_(payload),
+      name: String(payload.name != null ? payload.name : ''),
+      memberCode: plannerLinkKeyFromPayload_(payload),
+      link_key: plannerLinkKeyFromPayload_(payload),
+      event_id: String(payload.event_id != null ? payload.event_id : '')
+    });
+  }
   return { ok: false, error: { code: 'BAD_ACTION', message: '지원하지 않는 action: ' + action } };
 }
 
@@ -2562,7 +2585,8 @@ function plannerSetSaveUiLock_(root, on) {
     const reg = root.querySelector('#sp-plan-quick-reg');
     const calReg = root.querySelector('#sp-plan-cal-reg-modal');
     const eventReg = root.querySelector('#sp-plan-event-reg-modal');
-    [reg, calReg, eventReg].forEach(function (node) {
+    const commonReg = root.querySelector('#sp-plan-common-reg-modal');
+    [reg, calReg, eventReg, commonReg].forEach(function (node) {
       if (node instanceof HTMLElement) node.setAttribute('inert', '');
     });
   }
@@ -4925,11 +4949,58 @@ function plannerIsExcludedFromStudyTotals_(taskId, category) {
  * @param {string} ymd
  * @returns {object[]}
  */
-function plannerEventsForDay_(st, ymd) {
+function plannerPersonalEventsForDay_(st, ymd) {
   const day = String(ymd || '').trim();
   return plannerMonthTodosForDay_(st, day).filter(function (r) {
     return r && String(r.category || '').trim() === PLAN_CATEGORY_EVENT;
   });
+}
+
+/**
+ * @param {PlannerCommonEvent|null|undefined} ev
+ * @param {string} ymd
+ * @returns {boolean}
+ */
+function plannerCommonEventCoversDay_(ev, ymd) {
+  const day = String(ymd || '').trim();
+  if (!ev || !day) return false;
+  const start = String(ev.start_date || '').trim();
+  let end = String(ev.end_date || '').trim();
+  if (!start) return false;
+  if (!end || end < start) end = start;
+  return day >= start && day <= end;
+}
+
+/**
+ * @param {object} st
+ * @param {string} ymd
+ * @returns {object[]}
+ */
+function plannerCommonEventsForDay_(st, ymd) {
+  const list = st && Array.isArray(st.plannerCommonEvents) ? st.plannerCommonEvents : [];
+  const day = String(ymd || '').trim();
+  return list
+    .filter(function (ev) {
+      return plannerCommonEventCoversDay_(ev, day);
+    })
+    .map(function (ev) {
+      return {
+        title: String(ev.title != null ? ev.title : '').trim(),
+        event_id: String(ev.event_id != null ? ev.event_id : '').trim(),
+        start_date: String(ev.start_date != null ? ev.start_date : '').trim(),
+        end_date: String(ev.end_date != null ? ev.end_date : '').trim(),
+        _common: true
+      };
+    });
+}
+
+/**
+ * @param {object} st
+ * @param {string} ymd
+ * @returns {object[]}
+ */
+function plannerEventsForDay_(st, ymd) {
+  return plannerPersonalEventsForDay_(st, ymd).concat(plannerCommonEventsForDay_(st, ymd));
 }
 
 /**
@@ -5438,11 +5509,14 @@ function plannerUpdateCalendarCtxMenuLabels_(slot, pending) {
   const btnReg = menu.querySelector('[data-sp-ctx-action="register"]');
   const btnEventReg = menu.querySelector('[data-sp-ctx-action="event-register"]');
   const btnEventDel = menu.querySelector('[data-sp-ctx-action="event-delete"]');
+  const btnCommonReg = menu.querySelector('[data-sp-ctx-action="common-register"]');
+  const btnCommonDel = menu.querySelector('[data-sp-ctx-action="common-delete"]');
   const btnTodo = menu.querySelector('[data-sp-ctx-action="delete"]');
   const btnTrace = menu.querySelector('[data-sp-ctx-action="delete-trace"]');
   const trace = Boolean(pending && pending.isTrace);
   const hasTasks = Boolean(pending && pending.taskIds && pending.taskIds.length);
   const hasEvents = Boolean(pending && pending.hasEvents);
+  const hasCommonEvents = Boolean(pending && pending.hasCommonEvents);
   if (btnReg instanceof HTMLElement) {
     btnReg.removeAttribute('hidden');
   }
@@ -5452,6 +5526,13 @@ function plannerUpdateCalendarCtxMenuLabels_(slot, pending) {
   if (btnEventDel instanceof HTMLElement) {
     if (hasEvents) btnEventDel.removeAttribute('hidden');
     else btnEventDel.setAttribute('hidden', 'hidden');
+  }
+  if (btnCommonReg instanceof HTMLElement) {
+    btnCommonReg.removeAttribute('hidden');
+  }
+  if (btnCommonDel instanceof HTMLElement) {
+    if (hasCommonEvents) btnCommonDel.removeAttribute('hidden');
+    else btnCommonDel.setAttribute('hidden', 'hidden');
   }
   if (btnTodo instanceof HTMLElement) {
     if (trace || !hasTasks) btnTodo.setAttribute('hidden', 'hidden');
@@ -5734,7 +5815,7 @@ async function plannerDeleteAllEventsForDay_(root, ymd) {
   const st = root.__spPlanState;
   if (!st) return;
   const day = String(ymd || '').trim();
-  const ids = plannerEventsForDay_(st, day)
+  const ids = plannerPersonalEventsForDay_(st, day)
     .map(function (r) {
       return String(r.task_id || '').trim();
     })
@@ -5785,6 +5866,257 @@ function plannerWireEventRegModalOnce_(root) {
     }
     plannerCloseEventRegModal_(root);
   });
+}
+
+/**
+ * @param {HTMLElement} root
+ */
+function plannerEnsureCommonRegModal_(root) {
+  let el = root.querySelector('#sp-plan-common-reg-modal');
+  if (el) return;
+  el = document.createElement('div');
+  el.id = 'sp-plan-common-reg-modal';
+  el.className = 'sp-plan-modal sp-plan-eventReg-modal';
+  el.setAttribute('hidden', 'hidden');
+  el.innerHTML =
+    '<div class="sp-plan-modal__backdrop" data-sp-plan-close="1" aria-hidden="true"></div>' +
+    '<div class="sp-plan-modal__panel" role="dialog" aria-modal="true" aria-labelledby="sp-plan-common-reg-title">' +
+    '<header class="sp-plan-modal__head">' +
+    '<h2 class="sp-plan-modal__title" id="sp-plan-common-reg-title">공통 일정 등록</h2>' +
+    '<button type="button" class="btn btn--ghost sp-plan-modal__close" data-sp-plan-close="1">닫기</button>' +
+    '</header>' +
+    '<div class="sp-plan-modal__body sp-plan-eventReg__body">' +
+    '<p class="sp-plan-eventReg__hint">학사일정처럼 활성화된 플래너 전체에 표시됩니다.</p>' +
+    '<p class="sp-plan-eventReg__err" id="sp-plan-common-reg-err" hidden></p>' +
+    '<label class="sp-plan-eventReg__lbl">제목' +
+    '<input type="text" id="sp-plan-common-reg-title-input" class="sp-plan-eventReg__input" maxlength="200" placeholder="예: 중간고사" autocomplete="off"/>' +
+    '</label>' +
+    '<label class="sp-plan-eventReg__lbl">시작일' +
+    '<input type="date" id="sp-plan-common-reg-start" class="sp-plan-eventReg__input"/>' +
+    '</label>' +
+    '<label class="sp-plan-eventReg__lbl">종료일' +
+    '<input type="date" id="sp-plan-common-reg-end" class="sp-plan-eventReg__input"/>' +
+    '</label>' +
+    '<button type="button" class="btn btn--primary sp-plan-eventReg__add" id="sp-plan-common-reg-add">등록</button>' +
+    '</div></div>';
+  root.appendChild(el);
+  plannerWireCommonRegModalOnce_(root);
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {string} ymd
+ */
+function plannerOpenCommonRegModal_(root, ymd) {
+  if (!root.__spPlanAdminMode) return;
+  const st = root.__spPlanState;
+  if (!st) return;
+  plannerEnsureCommonRegModal_(root);
+  const modal = root.querySelector('#sp-plan-common-reg-modal');
+  if (!modal) return;
+  const day = String(ymd || '').trim();
+  if (!day) return;
+  st.commonRegDueYmd = day;
+  const titleEl = modal.querySelector('#sp-plan-common-reg-title');
+  if (titleEl) titleEl.textContent = day + ' · 공통 일정 등록';
+  const input = modal.querySelector('#sp-plan-common-reg-title-input');
+  if (input instanceof HTMLInputElement) input.value = '';
+  const startEl = modal.querySelector('#sp-plan-common-reg-start');
+  const endEl = modal.querySelector('#sp-plan-common-reg-end');
+  if (startEl instanceof HTMLInputElement) startEl.value = day;
+  if (endEl instanceof HTMLInputElement) endEl.value = day;
+  const errEl = modal.querySelector('#sp-plan-common-reg-err');
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.setAttribute('hidden', 'hidden');
+  }
+  modal.removeAttribute('hidden');
+  if (input instanceof HTMLInputElement) {
+    requestAnimationFrame(function () {
+      input.focus();
+    });
+  }
+}
+
+/**
+ * @param {HTMLElement} root
+ */
+function plannerCloseCommonRegModal_(root) {
+  const modal = root.querySelector('#sp-plan-common-reg-modal');
+  if (!modal) return;
+  modal.setAttribute('hidden', 'hidden');
+  const st = root.__spPlanState;
+  if (st) st.commonRegDueYmd = '';
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {PlannerCommonEvent} ev
+ */
+function plannerUpsertLocalCommonEvent_(root, ev) {
+  const st = root.__spPlanState;
+  if (!st || !ev) return;
+  const next = plannerNormalizeCommonEventFromApi_(ev);
+  if (!next.start_date) return;
+  const list = Array.isArray(st.plannerCommonEvents) ? st.plannerCommonEvents.slice() : [];
+  const idx = list.findIndex(function (row) {
+    return row && String(row.event_id || '').trim() === next.event_id;
+  });
+  if (idx >= 0) list[idx] = next;
+  else list.push(next);
+  st.plannerCommonEvents = plannerNormalizeCommonEventsFromApi_(list);
+}
+
+/**
+ * @param {HTMLElement} root
+ */
+function plannerRefreshAfterCommonEventChange_(root) {
+  if (typeof root.__spPlanRerenderMonth === 'function') root.__spPlanRerenderMonth();
+  const st = root.__spPlanState;
+  const dayModal = root.querySelector('#sp-plan-day-modal');
+  if (dayModal && st && st.selectedDate && !dayModal.hasAttribute('hidden')) {
+    if (typeof root.__spPlanRefreshOpenDayModal === 'function') root.__spPlanRefreshOpenDayModal();
+  }
+}
+
+/**
+ * @param {HTMLElement} root
+ */
+function plannerWireCommonRegModalOnce_(root) {
+  const modal = root.querySelector('#sp-plan-common-reg-modal');
+  if (!modal || modal.__spPlanCommonRegWired) return;
+  modal.__spPlanCommonRegWired = true;
+  modal.addEventListener('click', function (e) {
+    const t = e.target instanceof HTMLElement ? e.target : null;
+    if (!t) return;
+    if (t.getAttribute && t.getAttribute('data-sp-plan-close') === '1') {
+      plannerCloseCommonRegModal_(root);
+      return;
+    }
+    const addBtn =
+      t.id === 'sp-plan-common-reg-add' ? t : t.closest ? t.closest('#sp-plan-common-reg-add') : null;
+    if (!addBtn) return;
+    void plannerSubmitCommonReg_(root);
+  });
+}
+
+/**
+ * @param {HTMLElement} root
+ * @returns {Promise<void>}
+ */
+async function plannerSubmitCommonReg_(root) {
+  if (!root.__spPlanAdminMode || plannerIsPlanDemoRoot_(root)) return;
+  const st = root.__spPlanState;
+  const ctx = root.__spPlannerBootstrapCtx;
+  const modal = root.querySelector('#sp-plan-common-reg-modal');
+  if (!st || !modal) return;
+  const errEl = modal.querySelector('#sp-plan-common-reg-err');
+  const titleEl = modal.querySelector('#sp-plan-common-reg-title-input');
+  const startEl = modal.querySelector('#sp-plan-common-reg-start');
+  const endEl = modal.querySelector('#sp-plan-common-reg-end');
+  const title = titleEl && 'value' in titleEl ? String(/** @type {HTMLInputElement} */ (titleEl).value).trim() : '';
+  const start = startEl && 'value' in startEl ? String(/** @type {HTMLInputElement} */ (startEl).value).trim() : '';
+  let end = endEl && 'value' in endEl ? String(/** @type {HTMLInputElement} */ (endEl).value).trim() : '';
+  if (!end) end = start;
+  let msg = '';
+  if (!title) msg = '제목을 입력해 주세요.';
+  else if (!start) msg = '시작일을 확인해 주세요.';
+  else if (end < start) msg = '종료일을 확인해 주세요.';
+  else if (!ctx || !Array.isArray(ctx.phoneSegments)) msg = '회원 확인 후에만 등록할 수 있습니다.';
+  if (msg) {
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.removeAttribute('hidden');
+    }
+    return;
+  }
+  if (root.__spPlanCommonEventInFlight) return;
+  root.__spPlanCommonEventInFlight = true;
+  if (errEl) {
+    errEl.textContent = '등록 중…';
+    errEl.removeAttribute('hidden');
+  }
+  try {
+    const res = await plannerGasCall_({
+      action: 'plannerCommonEventSave',
+      phoneSegments: ctx.phoneSegments,
+      name: ctx.name || '',
+      memberCode: ctx.memberCode || '',
+      title: title,
+      start_date: start,
+      end_date: end
+    });
+    if (!res || !res.ok) {
+      const fail =
+        res && res.error && res.error.message != null ? String(res.error.message) : '공통 일정을 등록하지 못했습니다.';
+      if (errEl) {
+        errEl.textContent = fail;
+        errEl.removeAttribute('hidden');
+      }
+      return;
+    }
+    const d = res.data && typeof res.data === 'object' ? /** @type {{ event?: object }} */ (res.data) : {};
+    if (d.event) plannerUpsertLocalCommonEvent_(root, d.event);
+    plannerRefreshAfterCommonEventChange_(root);
+    plannerCloseCommonRegModal_(root);
+  } finally {
+    root.__spPlanCommonEventInFlight = false;
+  }
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {string} ymd
+ */
+async function plannerDeleteCommonEventsForDay_(root, ymd) {
+  if (!root.__spPlanAdminMode || plannerIsPlanDemoRoot_(root)) return;
+  const st = root.__spPlanState;
+  const ctx = root.__spPlannerBootstrapCtx;
+  if (!st) return;
+  const day = String(ymd || '').trim();
+  const events = plannerCommonEventsForDay_(st, day);
+  if (!events.length) return;
+  const titles = events
+    .map(function (ev) {
+      return String(ev.title || '').trim();
+    })
+    .filter(Boolean)
+    .join(', ');
+  const ok = window.confirm(
+    (titles ? titles + '\n\n' : '') + '이 공통 일정을 모든 플래너에서 삭제할까요?'
+  );
+  if (!ok) return;
+  if (!ctx || !Array.isArray(ctx.phoneSegments)) return;
+  if (root.__spPlanCommonEventInFlight) return;
+  root.__spPlanCommonEventInFlight = true;
+  try {
+    let i;
+    for (i = 0; i < events.length; i++) {
+      const eventId = String(events[i].event_id || '').trim();
+      if (!eventId) continue;
+      const res = await plannerGasCall_({
+        action: 'plannerCommonEventDelete',
+        phoneSegments: ctx.phoneSegments,
+        name: ctx.name || '',
+        memberCode: ctx.memberCode || '',
+        event_id: eventId
+      });
+      if (!res || !res.ok) {
+        const fail =
+          res && res.error && res.error.message != null ? String(res.error.message) : '공통 일정을 삭제하지 못했습니다.';
+        window.alert(fail);
+        break;
+      }
+      st.plannerCommonEvents = (Array.isArray(st.plannerCommonEvents) ? st.plannerCommonEvents : []).filter(
+        function (row) {
+          return !row || String(row.event_id || '').trim() !== eventId;
+        }
+      );
+    }
+    plannerRefreshAfterCommonEventChange_(root);
+  } finally {
+    root.__spPlanCommonEventInFlight = false;
+  }
 }
 
 /**
@@ -10266,6 +10598,8 @@ function renderCalendar_(root, boot) {
     '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="register" role="menuitem">일정 등록</button>' +
     '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="event-register" role="menuitem">이벤트 등록</button>' +
     '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="event-delete" role="menuitem" hidden>이벤트 삭제</button>' +
+    '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="common-register" role="menuitem">공통 일정 등록</button>' +
+    '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="common-delete" role="menuitem" hidden>공통 일정 삭제</button>' +
     '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="delete" role="menuitem" hidden>삭제</button>' +
     '<button type="button" class="sp-plan-todoCtx__btn" data-sp-ctx-action="delete-trace" role="menuitem" hidden>흔적 삭제</button>' +
     '</nav>' +
@@ -10280,6 +10614,7 @@ function renderCalendar_(root, boot) {
 
   plannerEnsureCalRegModal_(root, fixedTimeOptsStart, fixedTimeOptsEnd);
   plannerEnsureEventRegModal_(root);
+  plannerEnsureCommonRegModal_(root);
   plannerQuickCurriculumRefreshCascade_(slot, st, 'all');
   plannerControlFitSyncWidthsIn_(slot);
   plannerQuickSyncDowCountInputs_(slot);
@@ -10310,6 +10645,22 @@ function renderCalendar_(root, boot) {
         e.preventDefault();
         e.stopPropagation();
         void plannerDeleteAllEventsForDay_(root, slot.__spPlanCtxMenu.ymd);
+        return;
+      }
+      const ctxCommonReg = t.closest ? t.closest('[data-sp-ctx-action="common-register"]') : null;
+      if (ctxCommonReg && slot.__spPlanCtxMenu && slot.__spPlanCtxMenu.ymd) {
+        e.preventDefault();
+        e.stopPropagation();
+        plannerOpenCommonRegModal_(root, slot.__spPlanCtxMenu.ymd);
+        plannerHideTodoContextMenu_(slot);
+        return;
+      }
+      const ctxCommonDel = t.closest ? t.closest('[data-sp-ctx-action="common-delete"]') : null;
+      if (ctxCommonDel && slot.__spPlanCtxMenu && slot.__spPlanCtxMenu.hasCommonEvents && slot.__spPlanCtxMenu.ymd) {
+        e.preventDefault();
+        e.stopPropagation();
+        plannerHideTodoContextMenu_(slot);
+        void plannerDeleteCommonEventsForDay_(root, slot.__spPlanCtxMenu.ymd);
         return;
       }
       const ctxDel = t.closest ? t.closest('[data-sp-ctx-action="delete"]') : null;
@@ -10650,13 +11001,15 @@ function renderCalendar_(root, boot) {
         traceYmd = hit.getAttribute('data-sp-trace-ymd') || ymdKey;
       }
       e.preventDefault();
-      const dayEvents = plannerEventsForDay_(st, ymdKey);
+      const dayEvents = plannerPersonalEventsForDay_(st, ymdKey);
+      const dayCommonEvents = plannerCommonEventsForDay_(st, ymdKey);
       slot.__spPlanCtxMenu = {
         ymd: ymdKey,
         taskIds: ids,
         isTrace: isTrace,
         traceYmd: traceYmd,
-        hasEvents: dayEvents.length > 0
+        hasEvents: dayEvents.length > 0,
+        hasCommonEvents: dayCommonEvents.length > 0
       };
       plannerUpdateCalendarCtxMenuLabels_(slot, slot.__spPlanCtxMenu);
       const menu = slot.querySelector('#sp-plan-calendar-ctx-menu');
@@ -10664,6 +11017,14 @@ function renderCalendar_(root, boot) {
       menu.style.left = e.clientX + 'px';
       menu.style.top = e.clientY + 'px';
       menu.removeAttribute('hidden');
+      const menuRect = menu.getBoundingClientRect();
+      const menuPad = 8;
+      if (menuRect.bottom > window.innerHeight - menuPad) {
+        menu.style.top = Math.max(menuPad, window.innerHeight - menuRect.height - menuPad) + 'px';
+      }
+      if (menuRect.right > window.innerWidth - menuPad) {
+        menu.style.left = Math.max(menuPad, window.innerWidth - menuRect.width - menuPad) + 'px';
+      }
     });
 
     slot.addEventListener('dragstart', function (e) {

@@ -133,6 +133,8 @@ function openSyncAllowedActions_() {
     'plannerRegistryProfileSave',
     'plannerRegistryManualCreate',
     'plannerPersonalTodosApply',
+    'plannerCommonEventSave',
+    'plannerCommonEventDelete',
     'initPlannerMasterSheets',
     'plannerRegistryRebuild',
     'plannerDevFullReset'
@@ -170,6 +172,12 @@ function openSyncRouteAction_(action, e) {
   }
   if (action === 'plannerPersonalTodosApply') {
     return dbPlannerPersonalTodosApply_(openSyncPlannerPersonalTodosBodyFromGet_(e));
+  }
+  if (action === 'plannerCommonEventSave') {
+    return dbPlannerCommonEventSave_(openSyncPlannerCommonEventBodyFromGet_(e));
+  }
+  if (action === 'plannerCommonEventDelete') {
+    return dbPlannerCommonEventDelete_(openSyncPlannerCommonEventBodyFromGet_(e));
   }
   if (action === 'plannerRegistryRebuild') {
     return dbPlannerRebuildRegistryFromMaster_();
@@ -730,6 +738,23 @@ function openSyncPlannerPersonalTodosBodyFromGet_(e) {
 }
 
 /**
+ * JSONP GET — 공통 일정 저장·삭제 본문.
+ * @param {Object} e
+ * @return {{ phoneSegments: string[], name: string, linkKey: string, memberCode: string, link_key: string, title?: string, start_date?: string, end_date?: string, event_id?: string }}
+ */
+function openSyncPlannerCommonEventBodyFromGet_(e) {
+  var out = openSyncPlannerBodyFromGetParams_(e);
+  e = e || {};
+  var p = e.parameter || {};
+  out.link_key = out.linkKey;
+  out.title = String(p.title != null ? p.title : '').trim();
+  out.start_date = String(p.start_date != null ? p.start_date : p.startDate != null ? p.startDate : '').trim();
+  out.end_date = String(p.end_date != null ? p.end_date : p.endDate != null ? p.endDate : '').trim();
+  out.event_id = String(p.event_id != null ? p.event_id : p.eventId != null ? p.eventId : '').trim();
+  return out;
+}
+
+/**
  * @param {Object} e
  */
 function doPost(e) {
@@ -778,6 +803,12 @@ function doPost(e) {
   }
   if (jBody && jBody.action === 'plannerPersonalTodosApply') {
     return openSyncTextOutputJson_(dbPlannerPersonalTodosApply_(jBody));
+  }
+  if (jBody && jBody.action === 'plannerCommonEventSave') {
+    return openSyncTextOutputJson_(dbPlannerCommonEventSave_(jBody));
+  }
+  if (jBody && jBody.action === 'plannerCommonEventDelete') {
+    return openSyncTextOutputJson_(dbPlannerCommonEventDelete_(jBody));
   }
   if (jBody && jBody.action === 'initPlannerMasterSheets') {
     var rPl0 = dbInitPlannerMasterSheets_();

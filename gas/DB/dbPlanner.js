@@ -1417,25 +1417,12 @@ function dbPlannerDevFullReset_() {
 }
 
 /**
- * 폐기된 마스터 탭 `planner_member_records` 가 남아 있으면 삭제한다.
+ * 마스터 `planner_common_calendar` 탭·헤더를 보장한다.
  * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss
+ * @return {GoogleAppsScript.Spreadsheet.Sheet}
  */
-function dbPlannerDeleteLegacyCommonCalendarSheet_(ss) {
-  var sh = ss.getSheetByName(DB_SHEET_PLANNER_COMMON_CALENDAR);
-  if (!sh) {
-    return;
-  }
-  try {
-    if (ss.getSheets().length <= 1) {
-      Logger.log('dbPlannerDeleteLegacyCommonCalendarSheet_: skip — only sheet left');
-      return;
-    }
-    ss.deleteSheet(sh);
-  } catch (e) {
-    Logger.log(
-      'dbPlannerDeleteLegacyCommonCalendarSheet_: ' + (e && e.message != null ? e.message : String(e))
-    );
-  }
+function dbPlannerEnsureCommonCalendarSheet_(ss) {
+  return dbGetOrCreateSheetWithHeaders_(ss, DB_SHEET_PLANNER_COMMON_CALENDAR, DB_PLANNER_COMMON_CALENDAR_HEADERS);
 }
 
 function dbPlannerDeleteLegacyMemberRecordsSheet_(ss) {
@@ -1557,6 +1544,15 @@ function dbPlannerReadCommonEvents_(ss) {
   var i;
   for (i = 0; i < vals.length; i++) {
     var row = vals[i] || [];
+    var start = dbPlannerCellToYmdSeoul_(row[1]);
+    var end = dbPlannerCellToYmdSeoul_(row[2]);
+    var title = String(row[3] != null ? row[3] : '').trim();
+    if (!start.length || !title.length) {
+      continue;
+    }
+    if (!end.length || end < start) {
+      end = start;
+    }
     var sk = row[6];
     var skn = sk != null && String(sk).trim() !== '' ? Number(sk) : 0;
     if (!isFinite(skn)) {
@@ -1564,15 +1560,162 @@ function dbPlannerReadCommonEvents_(ss) {
     }
     out.push({
       event_id: String(row[0] != null ? row[0] : '').trim(),
-      start_date: String(row[1] != null ? row[1] : '').trim(),
-      end_date: String(row[2] != null ? row[2] : '').trim(),
-      title: String(row[3] != null ? row[3] : '').trim(),
+      start_date: start,
+      end_date: end,
+      title: title,
       description: String(row[4] != null ? row[4] : '').trim(),
       category: String(row[5] != null ? row[5] : '').trim(),
       sort_key: skn
     });
   }
   return out;
+}
+
+/**
+ * 공통 일정 쓰기 — 회원 확인만. 학생 파일은 건드리지 않는다.
+ * @param {Object} body
+ * @return {{ ok: true, ss: GoogleAppsScript.Spreadsheet.Spreadsheet }|{ ok: false, error: { code: string, message: string } }}
+ */
+function dbPlannerCommonEventWriteContext_(body) {
+  body = body || {};
+  var phone = dbPlannerPhoneFromSegments_(body.phoneSegments);
+  var nameIn = String(body.name != null ? body.name : '').trim();
+  var linkKeyReq = String(
+    body.linkKey != null ? body.linkKey : body.link_key != null ? body.link_key : body.memberCode != null ? body.memberCode : ''
+  ).trim();
+  var ss = dbPlannerOpenMaster_();
+  if (!ss) {
+    return {
+      ok: false,
+      error: { code: 'PLANNER_NOT_CONFIGURED', message: '플래너 마스터가 연결되지 않았습니다.' }
+    };
+  }
+  if (!phone.length || !linkKeyReq.length) {
+    return { ok: false, error: { code: 'BAD_REQUEST', message: '전화·link_key가 필요합니다.' } };
+  }
+  var reg = dbPlannerRegistryMatchForPhoneAndLink_(ss, linkKeyReq, phone);
+  var hits = reg.hits;
+  var pickedHit = reg.picked;
+  if (!pickedHit) {
+    return { ok: false, error: { code: 'PLANNER_VERIFY_FAILED', message: '회원 정보를 다시 확인할 수 없습니다.' } };
+  }
+  if (hits.length > 1) {
+    if (dbPlannerNameNorm_(nameIn) !== dbPlannerNameNorm_(pickedHit.display_name)) {
+      return { ok: false, error: { code: 'PLANNER_VERIFY_FAILED', message: '이름이 목록과 일치하지 않습니다.' } };
+    }
+  }
+  return { ok: true, ss: ss };
+}
+
+/**
+ * @param {Object} body
+ * @return {Object}
+ */
+function dbPlannerCommonEventSave_(body) {
+  body = body || {};
+  var ctx = dbPlannerCommonEventWriteContext_(body);
+  if (!ctx.ok) {
+    return ctx;
+  }
+  var title = String(body.title != null ? body.title : '').trim();
+  var start = dbPlannerCellToYmdSeoul_(body.start_date != null ? body.start_date : body.startDate);
+  var endRaw = body.end_date != null ? body.end_date : body.endDate;
+  var end = dbPlannerCellToYmdSeoul_(endRaw);
+  if (!title.length) {
+    return { ok: false, error: { code: 'BAD_REQUEST', message: '제목을 입력해 주세요.' } };
+  }
+  if (title.length > 200) {
+    title = title.slice(0, 200);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+    return { ok: false, error: { code: 'BAD_REQUEST', message: '시작일을 확인해 주세요.' } };
+  }
+  if (!end.length) {
+    end = start;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) {
+    return { ok: false, error: { code: 'BAD_REQUEST', message: '종료일을 확인해 주세요.' } };
+  }
+  var eventId =
+    'cev_' +
+    Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMddHHmmss') +
+    '_' +
+    String(Math.floor(Math.random() * 1e8));
+  try {
+    return dbPlannerWithWriteLock_(function () {
+      var sh = dbPlannerEnsureCommonCalendarSheet_(ctx.ss);
+      var nextRow = Math.max(sh.getLastRow() + 1, 2);
+      var nCols = DB_PLANNER_COMMON_CALENDAR_HEADERS.length;
+      sh.getRange(nextRow, 1, 1, nCols).setNumberFormat('@');
+      sh.getRange(nextRow, 1, 1, nCols).setValues([[eventId, start, end, title, '', 'common', 0]]);
+      SpreadsheetApp.flush();
+      return {
+        ok: true,
+        data: {
+          event: {
+            event_id: eventId,
+            start_date: start,
+            end_date: end,
+            title: title,
+            description: '',
+            category: 'common',
+            sort_key: 0
+          }
+        }
+      };
+    });
+  } catch (eW) {
+    return {
+      ok: false,
+      error: { code: 'PLANNER_WRITE_FAILED', message: eW && eW.message != null ? String(eW.message) : String(eW) }
+    };
+  }
+}
+
+/**
+ * @param {Object} body
+ * @return {Object}
+ */
+function dbPlannerCommonEventDelete_(body) {
+  body = body || {};
+  var ctx = dbPlannerCommonEventWriteContext_(body);
+  if (!ctx.ok) {
+    return ctx;
+  }
+  var eventId = String(body.event_id != null ? body.event_id : body.eventId != null ? body.eventId : '').trim();
+  if (!eventId.length) {
+    return { ok: false, error: { code: 'BAD_REQUEST', message: 'event_id가 필요합니다.' } };
+  }
+  try {
+    return dbPlannerWithWriteLock_(function () {
+      var sh = ctx.ss.getSheetByName(DB_SHEET_PLANNER_COMMON_CALENDAR);
+      if (!sh || sh.getLastRow() < 2) {
+        return { ok: false, error: { code: 'PLANNER_COMMON_NOT_FOUND', message: '공통 일정을 찾을 수 없습니다.' } };
+      }
+      var lr = sh.getLastRow();
+      var numRows = lr - 2 + 1;
+      var vals = sh.getRange(2, 1, numRows, 1).getValues();
+      var deleted = 0;
+      var i;
+      for (i = vals.length - 1; i >= 0; i--) {
+        var id = String(vals[i] && vals[i][0] != null ? vals[i][0] : '').trim();
+        if (id === eventId) {
+          sh.deleteRow(i + 2);
+          deleted++;
+        }
+      }
+      if (!deleted) {
+        return { ok: false, error: { code: 'PLANNER_COMMON_NOT_FOUND', message: '공통 일정을 찾을 수 없습니다.' } };
+      }
+      SpreadsheetApp.flush();
+      return { ok: true, data: { deleted: deleted, event_id: eventId } };
+    });
+  } catch (eW) {
+    return {
+      ok: false,
+      error: { code: 'PLANNER_WRITE_FAILED', message: eW && eW.message != null ? String(eW.message) : String(eW) }
+    };
+  }
 }
 
 /**
@@ -3284,7 +3427,7 @@ function dbInitPlannerMasterSheets_() {
           dbGetOrCreateSheetWithHeaders_(ss0, DB_SHEET_PLANNER_STUDENT_LINKS, DB_PLANNER_STUDENT_LINK_HEADERS);
           dbGetOrCreateSheetWithHeaders_(ss0, DB_SHEET_PLANNER_CURRICULUM_COURSES, DB_PLANNER_CURRICULUM_COURSE_HEADERS);
           dbGetOrCreateSheetWithHeaders_(ss0, DB_SHEET_PLANNER_CURRICULUM_LECTURES, DB_PLANNER_CURRICULUM_LECTURE_HEADERS);
-          dbPlannerDeleteLegacyCommonCalendarSheet_(ss0);
+          dbPlannerEnsureCommonCalendarSheet_(ss0);
           dbPlannerDeleteLegacyMemberRecordsSheet_(ss0);
           dbDeleteOrphanDefaultSheetIfAny_(ss0);
           dbPlannerFixRegistryPhoneColumnOnMaster_(ss0);
@@ -3328,7 +3471,7 @@ function dbInitPlannerMasterSheets_() {
         dbGetOrCreateSheetWithHeaders_(ssReuse, DB_SHEET_PLANNER_STUDENT_LINKS, DB_PLANNER_STUDENT_LINK_HEADERS);
         dbGetOrCreateSheetWithHeaders_(ssReuse, DB_SHEET_PLANNER_CURRICULUM_COURSES, DB_PLANNER_CURRICULUM_COURSE_HEADERS);
         dbGetOrCreateSheetWithHeaders_(ssReuse, DB_SHEET_PLANNER_CURRICULUM_LECTURES, DB_PLANNER_CURRICULUM_LECTURE_HEADERS);
-        dbPlannerDeleteLegacyCommonCalendarSheet_(ssReuse);
+        dbPlannerEnsureCommonCalendarSheet_(ssReuse);
         dbPlannerDeleteLegacyMemberRecordsSheet_(ssReuse);
         p.setProperty(DB_PROP_SHEETS_PLANNER_MASTER_ID, reusedId);
         dbDeleteOrphanDefaultSheetIfAny_(ssReuse);
@@ -3369,7 +3512,7 @@ function dbInitPlannerMasterSheets_() {
     dbGetOrCreateSheetWithHeaders_(ss, DB_SHEET_PLANNER_STUDENT_LINKS, DB_PLANNER_STUDENT_LINK_HEADERS);
     dbGetOrCreateSheetWithHeaders_(ss, DB_SHEET_PLANNER_CURRICULUM_COURSES, DB_PLANNER_CURRICULUM_COURSE_HEADERS);
     dbGetOrCreateSheetWithHeaders_(ss, DB_SHEET_PLANNER_CURRICULUM_LECTURES, DB_PLANNER_CURRICULUM_LECTURE_HEADERS);
-    dbPlannerDeleteLegacyCommonCalendarSheet_(ss);
+    dbPlannerEnsureCommonCalendarSheet_(ss);
     dbPlannerDeleteLegacyMemberRecordsSheet_(ss);
     dbDeleteOrphanDefaultSheetIfAny_(ss);
     p.setProperty(DB_PROP_SHEETS_PLANNER_MASTER_ID, id);

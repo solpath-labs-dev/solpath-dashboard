@@ -5010,6 +5010,22 @@ button.sp-stu-remark__item--open:hover {
   background: #fef2f2;
 }
 
+#solpath-plan-root .sp-plan-todoCtx__btn[data-sp-ctx-action="common-register"] {
+  color: #1d4ed8;
+}
+
+#solpath-plan-root .sp-plan-todoCtx__btn[data-sp-ctx-action="common-register"]:hover {
+  background: #eff6ff;
+}
+
+#solpath-plan-root .sp-plan-todoCtx__btn[data-sp-ctx-action="common-delete"] {
+  color: #b91c1c;
+}
+
+#solpath-plan-root .sp-plan-todoCtx__btn[data-sp-ctx-action="common-delete"]:hover {
+  background: #fef2f2;
+}
+
 #solpath-plan-root.is-plan-admin .sp-plan-dayCellSum .sp-plan-curBadge[data-sp-task-id],
 #solpath-plan-root.is-plan-admin .sp-plan-day__fixedFoot .sp-plan-day__fixedTxt[data-sp-task-id] {
   cursor: context-menu;

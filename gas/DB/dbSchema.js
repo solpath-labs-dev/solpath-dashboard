@@ -142,7 +142,7 @@ var DB_SHEET_PLANNER_STUDENT_LINKS = 'planner_student_links';
 var DB_SHEET_PLANNER_CURRICULUM_COURSES = 'planner_curriculum_courses';
 /** 마스터 커리큘럼 — 강의 카탈로그. `course_id` → `planner_curriculum_courses`. 날짜 없음. */
 var DB_SHEET_PLANNER_CURRICULUM_LECTURES = 'planner_curriculum_lectures';
-/** @deprecated 레거시 탭. `init` 시 삭제. */
+/** 마스터 공통 일정 — 학사일정처럼 활성 플래너 전원에게 표시. */
 var DB_SHEET_PLANNER_COMMON_CALENDAR = 'planner_common_calendar';
 /**
  * 학생별 플래너 스프레드시트 — 할 일 탭 **접두**.
@@ -275,7 +275,7 @@ var DB_PLANNER_CURRICULUM_LECTURE_HEADERS = [
   'duration'
 ];
 
-/** @deprecated `planner_curriculum_courses` 로 대체 */
+/** 마스터 `planner_common_calendar` 1행 헤더 (7열). */
 var DB_PLANNER_COMMON_CALENDAR_HEADERS = [
   'event_id',
   'start_date',
